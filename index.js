@@ -35,12 +35,16 @@ function normalize(list) {
   const items = Array.isArray(list) ? list : [];
   return items
     .filter(item => item && typeof item.label === 'string' && item.label.trim() && typeof item.content === 'string' && item.content.trim())
-    .map(item => ({
-      id: typeof item.id === 'string' && item.id ? item.id : `r_${Math.random().toString(36).slice(2, 10)}`,
-      label: item.label.trim(),
-      content: item.content.trim(),
-      workspaces: Array.isArray(item.workspaces) && item.workspaces.length ? item.workspaces.filter(w => typeof w === 'string') : ['*'],
-    }));
+    .map(item => {
+      const ws = Array.isArray(item.workspaces) ? item.workspaces.filter(w => typeof w === 'string' && w.trim()).map(w => w.trim()) : [];
+      return {
+        id: typeof item.id === 'string' && item.id ? item.id : `r_${Math.random().toString(36).slice(2, 10)}`,
+        label: item.label.trim(),
+        content: item.content.trim(),
+        workspaces: ws.length ? ws : ['*'],
+        enabled: item.enabled !== false,
+      };
+    });
 }
 
 /* 读取单个规则文件，成功返回规范化后的数组，否则返回 null */
@@ -148,7 +152,7 @@ export function apply(ctx, config) {
       const cwd = session?.header?.cwd ?? context?.agent?.options?.cwd;
       const workspaces = listWorkspaces(ctx);
       const workspace = cwd ? workspaces.find(item => item.path === cwd) : undefined;
-      const selected = rules.filter(rule => appliesTo(rule, workspace));
+      const selected = rules.filter(rule => rule.enabled !== false && appliesTo(rule, workspace));
       return promptText(selected);
     } catch (error) {
       console.error('dsh-prompt-hub: 装配系统提示词失败', error);

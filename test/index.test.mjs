@@ -207,6 +207,33 @@ test('清空规则后重启不会恢复种子规则', withTempDir(async dir => {
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'prompts.json'), 'utf8')).rules, []);
 }));
 
+test('停用的规则不参与注入，重新启用后立即生效', withTempDir(async dir => {
+  const { ctx, routes, assemble } = fakeHost(dir);
+  apply(ctx, {
+    dataDir: dir,
+    prompts: [
+      { id: 'r1', label: '启用项', content: '生效内容', workspaces: ['*'], enabled: true },
+      { id: 'r2', label: '停用项', content: '隐藏内容', workspaces: ['*'], enabled: false },
+    ],
+  });
+  const before = assemble('a6');
+  assert.equal(before.length, 1);
+  assert.match(before[0].text, /生效内容/);
+  assert.doesNotMatch(before[0].text, /隐藏内容/);
+
+  const res = makeRes();
+  await routes.get('/dsh-prompt-hub/rules').handler(makeReq('PUT', JSON.stringify({
+    rules: [
+      { id: 'r1', label: '启用项', content: '生效内容', workspaces: ['*'], enabled: false },
+      { id: 'r2', label: '停用项', content: '隐藏内容', workspaces: ['*'], enabled: true },
+    ],
+  })), res);
+  assert.equal(res.status, 200);
+  const after = assemble('a6');
+  assert.doesNotMatch(after[0].text, /生效内容/);
+  assert.match(after[0].text, /隐藏内容/);
+}));
+
 test('非预期方法返回 405', withTempDir(async dir => {
   const { ctx, routes } = fakeHost(dir);
   apply(ctx, { dataDir: dir, prompts: [] });
