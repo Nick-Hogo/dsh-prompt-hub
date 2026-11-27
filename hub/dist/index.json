@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "repoUrl": "https://github.com/Nick-Hogo/dsh-prompt-hub",
+  "contributeUrl": "https://github.com/Nick-Hogo/dsh-prompt-hub/blob/main/hub/CONTRIBUTING.md",
+  "items": [
+    {
+      "id": "global-writing-style",
+      "label": "全局写作风格",
+      "summary": "以准确理解与辅助决策为目标，采用结论先行、遵循心智模型、渐进披露的高信息密度表达。",
+      "author": "official",
+      "tags": [
+        "写作",
+        "表达",
+        "通用"
+      ],
+      "tokens": 376,
+      "hash": "1547c403",
+      "order": 10
+    },
+    {
+      "id": "frontend-ux-spec",
+      "label": "前端交互设计规范",
+      "summary": "围绕最小认知负担、渐进披露、状态清晰可解释与操作可逆构建高可用前端界面。",
+      "author": "official",
+      "tags": [
+        "前端",
+        "交互设计",
+        "UI"
+      ],
+      "tokens": 270,
+      "hash": "46338f9f",
+      "order": 20
+    },
+    {
+      "id": "occams-razor",
+      "label": "奥卡姆剃刀原则（Occam's Razor）",
+      "summary": "如无必要勿增实体，优先复用原生与成熟能力，在满足全部约束前提下选择复杂度最低的方案。",
+      "author": "official",
+      "tags": [
+        "架构",
+        "工程原则",
+        "通用"
+      ],
+      "tokens": 172,
+      "hash": "6fb30244",
+      "order": 30
+    },
+    {
+      "id": "asd-ste100",
+      "label": "ASD-STE100 简化表达规范",
+      "summary": "遵循准确、简洁、单句单意与术语统一原则，消除技术文档和回答中的歧义与冗余。",
+      "author": "official",
+      "tags": [
+        "写作",
+        "技术文档",
+        "通用"
+      ],
+      "tokens": 184,
+      "hash": "05287fe4",
+      "order": 40
+    },
+    {
+      "id": "code-conventions",
+      "label": "代码规范",
+      "summary": "规范文件头中文职责说明、模块调用关系字符树与函数注释，杜绝无意义的纯转发封装。",
+      "author": "official",
+      "tags": [
+        "编程",
+        "代码质量"
+      ],
+      "tokens": 138,
+      "hash": "d0b6612a",
+      "order": 50
+    },
+    {
+      "id": "independent-judgment",
+      "label": "独立判断与主动纠偏准则",
+      "summary": "拒绝迎合式附和，以事实与工程目标为依据，主动指出错误前提、逻辑缺陷与潜在风险。",
+      "author": "official",
+      "tags": [
+        "协作",
+        "评审",
+        "通用"
+      ],
+      "tokens": 306,
+      "hash": "ac824a49",
+      "order": 60
+    },
+    {
+      "id": "minimum-cognitive-load",
+      "label": "最小认知负担原则（Minimum Cognitive Load）",
+      "summary": "结论优先、按用户心智组织逻辑关系并透明暴露状态与决策差异，降低理解门槛而不牺牲严谨性。",
+      "author": "official",
+      "tags": [
+        "表达",
+        "思维模型",
+        "通用"
+      ],
+      "tokens": 302,
+      "hash": "635c7afd",
+      "order": 70
+    }
+  ]
+}

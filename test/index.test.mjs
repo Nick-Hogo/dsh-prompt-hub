@@ -1,6 +1,12 @@
 /*
- * index.js 的隔离测试：验证规则持久化、工作区匹配注入，以及前端读写接口的行为。
- * 所有文件读写都指向临时目录，HTTP 交互通过直接调用注册的 handler 完成，不启动真实服务。
+ * index.js 与 scripts/build-hub.mjs 的隔离单元与集成测试：
+ * 验证本地规则持久化、按工作区动态注入、Hub 规则编译校验，以及 Hub 摘要/详情代理缓存与离线回退。
+ *
+ * 关联文件：
+ * dsh-prompt-hub
+ * ├─ test/index.test.mjs     ← 当前：服务端与构建脚本测试套件
+ * ├─ index.js                  服务端实现
+ * └─ scripts/build-hub.mjs     Hub 静态站点与两级索引构建脚本
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -8,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { apply } from '../index.js';
+import { loadAndValidateRules, parseRuleMarkdown } from '../scripts/build-hub.mjs';
 
 /* 构造最小宿主上下文：模拟 dsh-system-prompt 的具名 section 注册/释放与路由注册 */
 function fakeHost(dataDir, options = {}) {
@@ -58,11 +65,12 @@ function fakeHost(dataDir, options = {}) {
   return { ctx, sections, routes, assemble, dispose };
 }
 
-/* 造一个够用的 HTTP 请求：方法、可读的请求体 */
-function makeReq(method, body) {
+/* 造一个够用的 HTTP 请求：支持方法、URL 与可读请求体 */
+function makeReq(method, body, url = '') {
   const listeners = {};
   const req = {
     method,
+    url,
     on: (name, fn) => { (listeners[name] ||= []).push(fn); },
     destroy: () => {},
   };
@@ -81,7 +89,7 @@ function makeRes() {
   return res;
 }
 
-/* 每个用例独立的数据目录，测试结束后清理 */
+/* 为单个测试用例创建并自动清理独立临时目录 */
 function withTempDir(fn) {
   return async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dshsv-'));
@@ -93,7 +101,7 @@ test('首次启动时把配置里的种子规则写入本地文件', withTempDir
   const { ctx } = fakeHost(dir);
   apply(ctx, { dataDir: dir, prompts: [{ label: '默认', content: '种子内容', workspaces: ['*'] }] });
   const saved = JSON.parse(readFileSync(join(dir, 'prompts.json'), 'utf8'));
-  assert.equal(saved.rules.length, 1, 'GET 之前就应完成首次落盘之外的读取');
+  assert.equal(saved.rules.length, 1, 'GET 之前就应完成首次落盘');
 }));
 
 test('规则正文含 {{变量}} 时关闭插值，避免装配阶段报未知变量', withTempDir(async dir => {
@@ -191,7 +199,6 @@ test('PUT /rules 收到非法 JSON 时返回 400 且不改动已有规则', with
   assert.equal(saved.rules.length, 1, '解析失败不应破坏已保存的数据');
 }));
 
-/* 模拟清空规则后重启，确认读取的是已保存的空列表而非默认规则。 */
 test('清空规则后重启不会恢复种子规则', withTempDir(async dir => {
   const config = { dataDir: dir, prompts: [{ label: '默认', content: '种子内容' }] };
   const first = fakeHost(dir);
@@ -207,31 +214,34 @@ test('清空规则后重启不会恢复种子规则', withTempDir(async dir => {
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'prompts.json'), 'utf8')).rules, []);
 }));
 
-test('停用的规则不参与注入，重新启用后立即生效', withTempDir(async dir => {
+test('停用的规则不参与注入，且保留 Hub 订阅 source 元数据', withTempDir(async dir => {
   const { ctx, routes, assemble } = fakeHost(dir);
-  apply(ctx, {
-    dataDir: dir,
-    prompts: [
-      { id: 'r1', label: '启用项', content: '生效内容', workspaces: ['*'], enabled: true },
-      { id: 'r2', label: '停用项', content: '隐藏内容', workspaces: ['*'], enabled: false },
-    ],
-  });
-  const before = assemble('a6');
-  assert.equal(before.length, 1);
-  assert.match(before[0].text, /生效内容/);
-  assert.doesNotMatch(before[0].text, /隐藏内容/);
-
-  const res = makeRes();
+  apply(ctx, { dataDir: dir, prompts: [] });
+  const put = makeRes();
   await routes.get('/dsh-prompt-hub/rules').handler(makeReq('PUT', JSON.stringify({
     rules: [
-      { id: 'r1', label: '启用项', content: '生效内容', workspaces: ['*'], enabled: false },
-      { id: 'r2', label: '停用项', content: '隐藏内容', workspaces: ['*'], enabled: true },
+      {
+        id: 'hub_occams-razor',
+        label: '奥卡姆剃刀',
+        content: '如无必要勿增实体',
+        workspaces: ['*'],
+        enabled: false,
+        source: { type: 'hub', hubId: 'occams-razor', hash: 'a1b2c3d4', author: 'official' },
+      },
     ],
-  })), res);
-  assert.equal(res.status, 200);
-  const after = assemble('a6');
-  assert.doesNotMatch(after[0].text, /生效内容/);
-  assert.match(after[0].text, /隐藏内容/);
+  })), put);
+  assert.equal(put.status, 200);
+  const saved = JSON.parse(readFileSync(join(dir, 'prompts.json'), 'utf8'));
+  assert.equal(saved.rules[0].enabled, false);
+  assert.deepEqual(saved.rules[0].source, { type: 'hub', hubId: 'occams-razor', hash: 'a1b2c3d4', author: 'official' });
+  assert.equal(assemble('a6').length, 0, '默认关闭的收藏规则不应注入系统提示词');
+
+  const enableRes = makeRes();
+  await routes.get('/dsh-prompt-hub/rules').handler(makeReq('PUT', JSON.stringify({
+    rules: [{ ...saved.rules[0], enabled: true }],
+  })), enableRes);
+  assert.equal(enableRes.status, 200);
+  assert.match(assemble('a6')[0].text, /如无必要勿增实体/);
 }));
 
 test('非预期方法返回 405', withTempDir(async dir => {
@@ -240,4 +250,106 @@ test('非预期方法返回 405', withTempDir(async dir => {
   const res = makeRes();
   await routes.get('/dsh-prompt-hub/state').handler(makeReq('POST'), res);
   assert.equal(res.status, 405);
+}));
+
+test('Hub 构建产物与 PR 校验：索引不含正文，单条文件包含完整内容', () => {
+  const rules = loadAndValidateRules();
+  assert.ok(rules.length >= 7, '初始 Hub 规则集应包含全部种子规则');
+  const distIndex = JSON.parse(readFileSync(new URL('../hub/dist/index.json', import.meta.url), 'utf8'));
+  assert.equal(distIndex.items.length, rules.length);
+  for (const item of distIndex.items) {
+    assert.equal(Object.hasOwn(item, 'content'), false, 'index.json 必须剥离 content 正文以避免列表体积膨胀');
+    assert.ok(item.summary.length > 0, '每条索引必须具备摘要');
+    const detail = JSON.parse(readFileSync(new URL(`../hub/dist/items/${item.id}.json`, import.meta.url), 'utf8'));
+    assert.equal(detail.hash, item.hash);
+    assert.ok(detail.content.length > 0, '按需单条文件必须包含完整正文');
+  }
+
+  assert.throws(() => parseRuleMarkdown('无头部正文', 'bad.md'), /Frontmatter/, '缺失头部的 PR 规则应被拦截');
+  assert.throws(
+    () => parseRuleMarkdown('---\nid: other-id\nlabel: 标题\nsummary: 摘要\n---\n正文', 'mismatch.md'),
+    /一致/,
+    'ID 与文件名不一致的 PR 规则应被拦截',
+  );
+});
+
+test('Hub 索引接口支持远端拉取、正文剥离、本地缓存命中与强制刷新', withTempDir(async dir => {
+  let remoteCalls = 0;
+  let versionTag = 'v1';
+  const fetchImpl = async url => {
+    remoteCalls += 1;
+    assert.match(String(url), /\/index\.json$/);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        repoUrl: 'https://github.com/Nick-Hogo/dsh-prompt-hub',
+        items: [{
+          id: 'demo-rule',
+          label: '示例规则',
+          summary: `摘要-${versionTag}`,
+          author: 'alice',
+          tags: ['测试'],
+          tokens: 42,
+          hash: versionTag === 'v1' ? '11111111' : '22222222',
+          content: '即使远端误带了正文也应被服务端剔除',
+        }],
+      }),
+    };
+  };
+
+  const { ctx, routes } = fakeHost(dir);
+  apply(ctx, { dataDir: dir, hubUrl: 'https://example.github.io/hub', fetchImpl, prompts: [] });
+
+  const first = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/index').handler(makeReq('POST', '{"refresh":false}'), first);
+  const firstData = JSON.parse(first.body);
+  assert.equal(first.status, 200);
+  assert.equal(firstData.source, 'remote');
+  assert.equal(firstData.items[0].summary, '摘要-v1');
+  assert.equal(Object.hasOwn(firstData.items[0], 'content'), false, '服务端必须保证列表响应不带 content');
+  assert.equal(remoteCalls, 1);
+
+  versionTag = 'v2';
+  const second = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/index').handler(makeReq('POST', '{"refresh":false}'), second);
+  const secondData = JSON.parse(second.body);
+  assert.equal(secondData.source, 'cache', '未过期前默认命中缓存');
+  assert.equal(secondData.items[0].hash, '11111111');
+  assert.equal(remoteCalls, 1);
+
+  const refreshed = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/index').handler(makeReq('POST', '{"refresh":true}'), refreshed);
+  const refreshedData = JSON.parse(refreshed.body);
+  assert.equal(refreshedData.source, 'remote', '强制刷新应重新请求远端');
+  assert.equal(refreshedData.items[0].hash, '22222222');
+  assert.equal(remoteCalls, 2);
+}));
+
+test('远端不可用时 Hub 索引与单条详情均无缝回退至内置离线源，且拦截非法 ID', withTempDir(async dir => {
+  const fetchImpl = async () => { throw new Error('network offline'); };
+  const { ctx, routes } = fakeHost(dir);
+  apply(ctx, { dataDir: dir, fetchImpl, prompts: [] });
+
+  const idxRes = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/index').handler(makeReq('POST', '{}'), idxRes);
+  const idxData = JSON.parse(idxRes.body);
+  assert.equal(idxRes.status, 200);
+  assert.equal(idxData.source, 'bundled');
+  assert.ok(idxData.items.some(it => it.id === 'occams-razor'));
+
+  const itemRes = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/item').handler(makeReq('POST', JSON.stringify({ id: 'occams-razor' })), itemRes);
+  const itemData = JSON.parse(itemRes.body);
+  assert.equal(itemRes.status, 200);
+  assert.equal(itemData.source, 'bundled');
+  assert.match(itemData.item.content, /如无必要，勿增实体/);
+
+  const badIdRes = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/item').handler(makeReq('POST', JSON.stringify({ id: '../package' })), badIdRes);
+  assert.equal(badIdRes.status, 400, '路径穿越或非法 ID 必须返回 400');
+
+  const notFoundRes = makeRes();
+  await routes.get('/dsh-prompt-hub/hub/item').handler(makeReq('POST', JSON.stringify({ id: 'non-existent-rule' })), notFoundRes);
+  assert.equal(notFoundRes.status, 404, '不存在的规则应返回 404');
 }));

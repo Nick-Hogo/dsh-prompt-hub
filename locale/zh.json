@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH Prompt Hub",
-    "description": "按全局与工作区集中管理自定义系统提示词规则，支持实时预览与热生效。"
+    "description": "按全局与工作区管理自定义系统提示词规则，支持从 Prompt Hub 订阅收藏、实时预览与热生效。"
   }
 }

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH Prompt Hub",
-    "description": "Manage global and per-workspace system prompt rules with live preview and hot reload."
+    "description": "Manage global and per-workspace system prompt rules with Prompt Hub subscriptions, live preview, and hot reload."
   }
 }
