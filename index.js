@@ -1,8 +1,8 @@
 /*
- * 系统提示词管理器的服务端部分：规则持久化 + 按工作区注入系统提示词 + 前端读写接口。
+ * DSH Prompt Hub 服务端部分：规则持久化 + 按工作区动态注入系统提示词 + 前端读写接口。
  *
  * 关联文件：
- * dsh-session-view
+ * dsh-prompt-hub
  * ├─ index.js         ← 当前：存储、HTTP 接口、注入
  * ├─ client.js         前端：规则管理界面（经 HTTP 读写本文件持久化的数据）
  * └─ cordis.patch.yml  默认规则配置（首次启动的种子数据）
@@ -13,15 +13,21 @@ import { dirname, join } from 'node:path';
 
 export const inject = ['systemPrompt', 'sessions', 'workspaceRegistry'];
 
-/* 数据目录：~/.dsh/dsh-session-view，与其它本地插件保持一致 */
+/* 数据目录：~/.dsh/dsh-prompt-hub，与其它本地插件保持一致 */
 function dataDir(config) {
   const custom = typeof config?.dataDir === 'string' && config.dataDir.trim();
-  return custom ? config.dataDir : join(homedir(), '.dsh', 'dsh-session-view');
+  return custom ? config.dataDir : join(homedir(), '.dsh', 'dsh-prompt-hub');
 }
 
 /* 规则文件路径 */
 function rulesFile(config) {
   return join(dataDir(config), 'prompts.json');
+}
+
+/* 旧版插件名的数据文件路径，用于平滑迁移 */
+function legacyRulesFile(config) {
+  const custom = typeof config?.dataDir === 'string' && config.dataDir.trim();
+  return custom ? null : join(homedir(), '.dsh', 'dsh-session-view', 'prompts.json');
 }
 
 /* 过滤并规范化一份规则列表，丢弃结构不合法的项 */
@@ -37,23 +43,34 @@ function normalize(list) {
     }));
 }
 
-/* 读取规则文件；文件不存在或损坏时回落到配置里的种子规则 */
-function loadRules(config) {
-  const file = rulesFile(config);
+/* 读取单个规则文件，成功返回规范化后的数组，否则返回 null */
+function readRulesFrom(file) {
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (normalize(parsed?.rules).length) return normalize(parsed?.rules);
+    if (Array.isArray(parsed?.rules)) {
+      const rules = normalize(parsed.rules);
+      if (parsed.rules.length === 0 || rules.length) return rules;
+    }
   } catch (error) {
-    if (error?.code !== 'ENOENT') console.error('dsh-session-view: 读取规则文件失败', error);
+    if (error?.code !== 'ENOENT') console.error('dsh-prompt-hub: 读取规则文件失败', error);
   }
-  const seed = normalize(config?.prompts);
-  // 首次启动把种子规则落盘，此后文件就是唯一数据源
+  return null;
+}
+
+/* 读取规则文件；文件不存在时优先迁移旧版数据，再回落到配置里的种子规则 */
+function loadRules(config) {
+  const existing = readRulesFrom(rulesFile(config));
+  if (existing !== null) return existing;
+  const legacyPath = legacyRulesFile(config);
+  const migrated = legacyPath ? readRulesFrom(legacyPath) : null;
+  const initial = migrated !== null ? migrated : normalize(config?.prompts);
+  // 首次启动把迁移结果或种子规则落盘，此后文件就是唯一数据源
   try {
-    saveRules(config, seed);
+    saveRules(config, initial);
   } catch (error) {
-    console.error('dsh-session-view: 写入初始规则文件失败', error);
+    console.error('dsh-prompt-hub: 写入初始规则文件失败', error);
   }
-  return seed;
+  return initial;
 }
 
 /* 原子写入规则文件，避免写一半留下损坏的 JSON */
@@ -87,7 +104,7 @@ function listWorkspaces(ctx) {
     const items = Array.isArray(raw) ? raw : Array.isArray(raw?.workspaces) ? raw.workspaces : [];
     return items.filter(Boolean).map(item => ({ id: String(item.id ?? ''), path: String(item.path ?? ''), title: String(item.title ?? '') }));
   } catch (error) {
-    console.error('dsh-session-view: 读取工作区列表失败', error);
+    console.error('dsh-prompt-hub: 读取工作区列表失败', error);
     return [];
   }
 }
@@ -122,44 +139,46 @@ export function apply(ctx, config) {
   /* 内存中的当前规则，随文件同步更新 */
   let rules = loadRules(config);
 
-  /* 按最新规则为指定 agent 注入系统提示词 */
-  const injectFor = (agentId, cwd) => {
+  /* 按当前装配上下文解析命中的规则文本；无命中或读取异常时返回空串（由 dsh-system-prompt 自动跳过） */
+  const resolvePromptText = context => {
     try {
-      const systemPrompt = ctx.get('systemPrompt');
-      if (!systemPrompt) return;
+      const agentId = context?.agent?.id ?? context?.scope?.id;
+      const sessions = ctx.get('sessions');
+      const session = agentId ? sessions?.get?.(agentId) : undefined;
+      const cwd = session?.header?.cwd ?? context?.agent?.options?.cwd;
       const workspaces = listWorkspaces(ctx);
       const workspace = cwd ? workspaces.find(item => item.path === cwd) : undefined;
       const selected = rules.filter(rule => appliesTo(rule, workspace));
-      const text = promptText(selected);
-      if (!text) return;
-      systemPrompt.section({
-        name: `dsh-session-view.prompt.${agentId}`,
-        order: 850,
-        // 规则正文是用户自由输入，可能包含 {{...}}；关闭插值避免装配阶段报错
-        interpolate: false,
-        text,
-      });
+      return promptText(selected);
     } catch (error) {
-      console.error('dsh-session-view: 注入系统提示词失败', error);
+      console.error('dsh-prompt-hub: 装配系统提示词失败', error);
+      return '';
     }
   };
 
-  /* 会话创建时按 cwd 匹配工作区并注入 */
-  ctx.on('agent/created', function ({ agent }) {
-    try {
-      const sessions = ctx.get('sessions');
-      const session = sessions?.get?.(agent.id);
-      injectFor(agent.id, session?.header?.cwd);
-    } catch (error) {
-      console.error('dsh-session-view: 读取会话信息失败', error);
-    }
-  });
+  /* 注册唯一动态提示词段：每次模型步骤按当前 agent 工作区实时计算，避免跨会话叠加与泄漏，且规则变更立即生效 */
+  const registerSection = () => {
+    const systemPrompt = ctx.get('systemPrompt');
+    if (!systemPrompt || typeof systemPrompt.section !== 'function') return undefined;
+    return systemPrompt.section({
+      name: 'dsh-prompt-hub.prompt',
+      order: 850,
+      // 规则正文是用户自由输入，可能包含 {{...}}；关闭插值避免装配阶段报错
+      interpolate: false,
+      text: resolvePromptText,
+    });
+  };
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(registerSection, 'dsh-prompt-hub: systemPrompt');
+  } else {
+    registerSection();
+  }
 
   /* 暴露前端读写接口；没有 webServer 或 workspaceRegistry 时插件保持静默 */
   ctx.inject(['webServer', 'workspaceRegistry'], host => {
-    const base = '/dsh-session-view';
+    const base = '/dsh-prompt-hub';
 
-    /* GET /dsh-session-view/state → 规则列表 + 工作区列表 */
+    /* GET /dsh-prompt-hub/state → 规则列表 + 工作区列表 */
     host.effect(() => host.webServer.register({
       kind: 'exact',
       path: `${base}/state`,
@@ -167,9 +186,9 @@ export function apply(ctx, config) {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
         sendJson(res, 200, { rules, workspaces: listWorkspaces(ctx) });
       },
-    }), 'dsh-session-view: state');
+    }), 'dsh-prompt-hub: state');
 
-    /* PUT /dsh-session-view/rules → 整体替换规则列表并落盘 */
+    /* PUT /dsh-prompt-hub/rules → 整体替换规则列表并落盘 */
     host.effect(() => host.webServer.register({
       kind: 'exact',
       path: `${base}/rules`,
@@ -182,10 +201,10 @@ export function apply(ctx, config) {
           rules = next;
           sendJson(res, 200, { rules });
         } catch (error) {
-          console.error('dsh-session-view: 保存规则失败', error);
+          console.error('dsh-prompt-hub: 保存规则失败', error);
           sendJson(res, 400, { error: String(error?.message ?? error) });
         }
       },
-    }), 'dsh-session-view: rules');
+    }), 'dsh-prompt-hub: rules');
   });
 }

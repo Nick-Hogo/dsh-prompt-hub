@@ -1,6 +1,6 @@
 - insert:
-    - id: dsh-session-view
-      name: '@local/dsh-session-view'
+    - id: dsh-prompt-hub
+      name: 'dsh-prompt-hub'
       config:
         prompts:
           - label: "全局写作风格"

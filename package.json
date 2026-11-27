@@ -1,9 +1,9 @@
 {
-  "name": "@local/dsh-session-view",
+  "name": "dsh-prompt-hub",
   "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "A global system prompt manager with a focused DSH session view.",
+  "description": "DSH Prompt Hub: manage global and per-workspace system prompt rules with live preview and hot reload.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

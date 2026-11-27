@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "System prompt manager",
-    "description": "Manage one global system prompt that is unconditionally applied to generation in every workspace."
+    "title": "DSH Prompt Hub",
+    "description": "Manage global and per-workspace system prompt rules with live preview and hot reload."
   }
 }
