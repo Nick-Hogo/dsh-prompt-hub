@@ -141,6 +141,34 @@ test('多会话按各自 cwd 隔离匹配，互不串扰且不累积 section', w
   assert.doesNotMatch(second[0].text, /只对 RSI 生效/);
 }));
 
+test('未分组（__ungrouped__）规则仅对未绑定已注册工作区的会话生效，不泄漏到项目工作区', withTempDir(async dir => {
+  const { ctx, assemble } = fakeHost(dir, {
+    workspaces: [{ id: 'w1', path: '/proj/rsi', title: 'RSI' }],
+    sessionCwds: { a_proj: '/proj/rsi', a_temp: '/Users/guan/Downloads', a_none: undefined },
+  });
+  apply(ctx, {
+    dataDir: dir,
+    prompts: [
+      { label: '通用', content: '全局内容', workspaces: ['*'] },
+      { label: '未分组专属', content: '仅日常临时对话生效', workspaces: ['__ungrouped__'] },
+      { label: 'RSI专属', content: '仅RSI项目生效', workspaces: ['w1'] },
+    ],
+  });
+  const projOut = assemble('a_proj')[0].text;
+  const tempOut = assemble('a_temp')[0].text;
+  const noneOut = assemble('a_none')[0].text;
+
+  assert.match(projOut, /全局内容/);
+  assert.match(projOut, /仅RSI项目生效/);
+  assert.doesNotMatch(projOut, /仅日常临时对话生效/, '未分组专属规则不得混入已注册的项目工作区');
+
+  assert.match(tempOut, /全局内容/);
+  assert.match(tempOut, /仅日常临时对话生效/, '未注册目录的临时会话应命中未分组规则');
+  assert.doesNotMatch(tempOut, /仅RSI项目生效/);
+
+  assert.match(noneOut, /仅日常临时对话生效/, '无 cwd 的纯对话会话也应命中未分组规则');
+}));
+
 test('没有任何命中规则时返回空串，装配阶段自动跳过', withTempDir(async dir => {
   const { ctx, assemble } = fakeHost(dir, { workspaces: [{ id: 'w1', path: '/proj/rsi', title: 'RSI' }] });
   apply(ctx, { dataDir: dir, prompts: [{ label: '其他', content: '无关内容', workspaces: ['w9'] }] });
@@ -244,12 +272,57 @@ test('停用的规则不参与注入，且保留 Hub 订阅 source 元数据', w
   assert.match(assemble('a6')[0].text, /如无必要勿增实体/);
 }));
 
-test('非预期方法返回 405', withTempDir(async dir => {
-  const { ctx, routes } = fakeHost(dir);
+test('非预期方法返回 405，且 POST /state 支持解析会话所属工作区', withTempDir(async dir => {
+  const { ctx, routes } = fakeHost(dir, {
+    workspaces: [{ id: 'w1', path: '/proj/rsi', title: 'RSI' }],
+    sessionCwds: { s_rsi: '/proj/rsi', s_free: '/tmp/scratch' },
+  });
   apply(ctx, { dataDir: dir, prompts: [] });
-  const res = makeRes();
-  await routes.get('/dsh-prompt-hub/state').handler(makeReq('POST'), res);
-  assert.equal(res.status, 405);
+
+  const bad = makeRes();
+  await routes.get('/dsh-prompt-hub/state').handler(makeReq('DELETE'), bad);
+  assert.equal(bad.status, 405);
+
+  const projRes = makeRes();
+  await routes.get('/dsh-prompt-hub/state').handler(makeReq('POST', JSON.stringify({ sessionId: 's_rsi' })), projRes);
+  assert.equal(JSON.parse(projRes.body).sessionWorkspaceId, 'w1');
+
+  const freeRes = makeRes();
+  await routes.get('/dsh-prompt-hub/state').handler(makeReq('POST', JSON.stringify({ sessionId: 's_free' })), freeRes);
+  assert.equal(JSON.parse(freeRes.body).sessionWorkspaceId, '__ungrouped__');
+}));
+
+test('disabledWorkspaces 支持在特定工作区或未分组局部取消启用全局规则而不影响其它工作区', withTempDir(async dir => {
+  const { ctx, routes, assemble } = fakeHost(dir, {
+    workspaces: [
+      { id: 'w1', path: '/proj/rsi', title: 'RSI' },
+      { id: 'w2', path: '/proj/web', title: 'Web' },
+    ],
+    sessionCwds: { s_w1: '/proj/rsi', s_w2: '/proj/web', s_ug: undefined },
+  });
+  apply(ctx, { dataDir: dir, prompts: [] });
+
+  const put = makeRes();
+  await routes.get('/dsh-prompt-hub/rules').handler(makeReq('PUT', JSON.stringify({
+    rules: [
+      { id: 'g1', label: '写作规范', content: '写作正文', workspaces: ['*'], enabled: true, disabledWorkspaces: ['w1'] },
+      { id: 'g2', label: '代码规范', content: '代码正文', workspaces: ['*'], enabled: true, disabledWorkspaces: ['__ungrouped__'] },
+    ],
+  })), put);
+  assert.equal(put.status, 200);
+
+  const w1Text = assemble('s_w1')[0].text;
+  const w2Text = assemble('s_w2')[0].text;
+  const ugText = assemble('s_ug')[0].text;
+
+  assert.doesNotMatch(w1Text, /写作正文/, '在 w1 被局部取消的全局规则不应注入 w1');
+  assert.match(w1Text, /代码正文/);
+
+  assert.match(w2Text, /写作正文/, '未被取消的其它项目工作区仍正常注入');
+  assert.match(w2Text, /代码正文/);
+
+  assert.match(ugText, /写作正文/);
+  assert.doesNotMatch(ugText, /代码正文/, '在未分组局部取消的全局规则不应注入未分组会话');
 }));
 
 test('Hub 构建产物与 PR 校验：索引不含正文，单条文件包含完整内容', () => {

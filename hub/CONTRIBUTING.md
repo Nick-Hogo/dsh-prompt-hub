@@ -1,6 +1,6 @@
-# 向 DSH Prompt Hub 贡献规则
+# 向提示词工坊贡献规则
 
-DSH Prompt Hub 通过 GitHub Pull Request 管理社区与官方提示词规则。合并到 `main` 分支后，GitHub Actions 会自动生成轻量级摘要索引与按需详情文件，并发布到 GitHub Pages 供所有插件端订阅与更新。
+提示词工坊（`dsh-prompt-hub`）通过 GitHub Pull Request 管理社区与官方提示词规则。合并到 `main` 分支后，GitHub Actions 会自动生成轻量级摘要索引与按需详情文件，并发布到 GitHub Pages 供所有插件端订阅与更新。
 
 ## 提交流程
 

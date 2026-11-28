@@ -1,5 +1,5 @@
 /*
- * DSH Prompt Hub 服务端部分：本地规则持久化、Hub 远端摘要与单条详情代理缓存、按工作区动态注入系统提示词。
+ * 提示词工坊（dsh-prompt-hub）服务端部分：本地规则持久化、Hub 远端摘要与单条详情代理缓存、按工作区动态注入系统提示词。
  *
  * 关联文件：
  * dsh-prompt-hub
@@ -22,6 +22,7 @@ const DEFAULT_CONTRIBUTE_URL = `${DEFAULT_REPO_URL}/blob/main/hub/CONTRIBUTING.m
 const BUNDLED_HUB_DIR = join(dirname(fileURLToPath(import.meta.url)), 'hub', 'dist');
 const HUB_CACHE_TTL_MS = 10 * 60 * 1000;
 const HUB_ID_RE = /^[a-z0-9][a-z0-9-_]{1,62}$/i;
+const UNGROUPED_ID = '__ungrouped__';
 
 /* 解析数据存储目录，默认落于 ~/.dsh/dsh-prompt-hub */
 function dataDir(config) {
@@ -68,13 +69,16 @@ function readJsonSafe(file) {
   }
 }
 
-/* 过滤并规范化规则列表，丢弃非法项并保留合法的 Hub 订阅溯源元数据 */
+/* 过滤并规范化规则列表，丢弃非法项并保留合法的 Hub 订阅溯源元数据与按工作区局部停用列表 */
 function normalize(list) {
   const items = Array.isArray(list) ? list : [];
   return items
     .filter(item => item && typeof item.label === 'string' && item.label.trim() && typeof item.content === 'string' && item.content.trim())
     .map(item => {
       const ws = Array.isArray(item.workspaces) ? item.workspaces.filter(w => typeof w === 'string' && w.trim()).map(w => w.trim()) : [];
+      const disabledWs = Array.isArray(item.disabledWorkspaces)
+        ? [...new Set(item.disabledWorkspaces.filter(w => typeof w === 'string' && w.trim()).map(w => w.trim()))]
+        : [];
       const rawSrc = item.source;
       const source = rawSrc && typeof rawSrc === 'object' && typeof rawSrc.hubId === 'string' && HUB_ID_RE.test(rawSrc.hubId.trim())
         ? {
@@ -90,6 +94,7 @@ function normalize(list) {
         content: item.content.trim(),
         workspaces: ws.length ? ws : ['*'],
         enabled: item.enabled !== false,
+        ...(disabledWs.length ? { disabledWorkspaces: disabledWs } : {}),
         ...(source ? { source } : {}),
       };
     });
@@ -221,7 +226,7 @@ async function resolveHubIndex(config, refresh = false) {
     return { ...bundled, hubUrl, cachedAt: null, source: 'bundled' };
   }
 
-  throw new Error('无法获取 Prompt Hub 规则索引（远端与内置源均不可用）');
+  throw new Error('无法获取提示词工坊规则索引（远端与内置源均不可用）');
 }
 
 /* 按需获取单条 Hub 规则完整正文：优先拉取远端并落盘缓存，离线时回退缓存或内置源 */
@@ -279,10 +284,16 @@ function promptText(items) {
   return items.map(item => `【${item.label}】\n${item.content}`).join('\n\n');
 }
 
-/* 判断规则是否适用于给定工作区；workspaces 含 '*' 表示通用规则 */
+/* 判断规则是否适用于给定工作区；支持 disabledWorkspaces 在特定工作区局部取消启用全局或共享规则 */
 function appliesTo(rule, workspace) {
+  if (Array.isArray(rule.disabledWorkspaces) && rule.disabledWorkspaces.length) {
+    if (!workspace && rule.disabledWorkspaces.includes(UNGROUPED_ID)) return false;
+    if (workspace && (rule.disabledWorkspaces.includes(workspace.id) || rule.disabledWorkspaces.includes(workspace.path) || (workspace.title && rule.disabledWorkspaces.includes(workspace.title)))) {
+      return false;
+    }
+  }
   if (!Array.isArray(rule.workspaces) || rule.workspaces.includes('*')) return true;
-  if (!workspace) return false;
+  if (!workspace) return rule.workspaces.includes(UNGROUPED_ID);
   return rule.workspaces.includes(workspace.id) || rule.workspaces.includes(workspace.path) || rule.workspaces.includes(workspace.title);
 }
 
@@ -368,13 +379,29 @@ export function apply(ctx, config) {
   ctx.inject(['webServer', 'workspaceRegistry'], host => {
     const base = '/dsh-prompt-hub';
 
-    /* GET /dsh-prompt-hub/state → 本地规则列表 + 工作区列表 */
+    /* GET|POST /dsh-prompt-hub/state → 本地规则列表 + 工作区列表（传入 sessionId 时同步解析所属工作区） */
     host.effect(() => host.webServer.register({
       kind: 'exact',
       path: `${base}/state`,
       handler: async (req, res) => {
-        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' });
-        sendJson(res, 200, { rules, workspaces: listWorkspaces(ctx) });
+        if (req.method !== 'GET' && req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+        const workspaces = listWorkspaces(ctx);
+        let sessionWorkspaceId = null;
+        if (req.method === 'POST') {
+          try {
+            const raw = await readBody(req);
+            const body = raw ? JSON.parse(raw) : {};
+            if (typeof body?.sessionId === 'string' && body.sessionId) {
+              const session = ctx.get('sessions')?.get?.(body.sessionId);
+              const cwd = session?.header?.cwd;
+              const matched = cwd ? workspaces.find(w => w.path === cwd) : undefined;
+              sessionWorkspaceId = matched ? matched.id : UNGROUPED_ID;
+            }
+          } catch {
+            // sessionId 解析失败不阻断状态读取
+          }
+        }
+        sendJson(res, 200, { rules, workspaces, ...(sessionWorkspaceId ? { sessionWorkspaceId } : {}) });
       },
     }), 'dsh-prompt-hub: state');
 
