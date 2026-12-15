@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-prompt-hub
-      name: '@guanhuhao/dsh-prompt-hub'
+      name: '@nick-hugo/dsh-prompt-hub'
       config:
         prompts:
           - label: "全局写作风格"
