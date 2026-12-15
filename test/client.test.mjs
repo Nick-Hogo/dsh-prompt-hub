@@ -290,7 +290,8 @@ function setupClient(mockOptions = {}) {
   let selectedPanel = null;
   const wsMembership = mockOptions.wsMembership ?? [{ workspaceId: 'w1', sessionIds: ['sess_rsi'] }];
   let plugin = null;
-  win.__ModuleLoader__ = { load: ({ factory }) => { plugin = factory(n => { if (n === 'react') return React; throw new Error(`unexpected module: ${n}`); }); } };
+  let registeredId = null;
+  win.__ModuleLoader__ = { load: ({ id, factory }) => { registeredId = id; plugin = factory(n => { if (n === 'react') return React; throw new Error(`unexpected module: ${n}`); }); } };
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   new Function('window', 'fetch', source)(win, (...args) => win.fetch(...args));
 
@@ -320,6 +321,7 @@ function setupClient(mockOptions = {}) {
     state,
     localStorage,
     get selectedPanel() { return selectedPanel; },
+    get registeredId() { return registeredId; },
     inputSlot,
     async mount() {
       const root = mountRoot(React.createElement(View));
@@ -334,6 +336,12 @@ function setupClient(mockOptions = {}) {
     },
   };
 }
+
+test('客户端模块按完整包名注册，供 DSH 模块加载器按包名检索', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const { registeredId } = setupClient({ rules: [] });
+  assert.equal(registeredId, pkg.name);
+});
 
 test('顶部展示「工作区 / 规则库 / 发现」三个正交标签页，工作区侧栏仅展示纯粹的工作区列表', async () => {
   const { mount } = setupClient({ rules: [{ id: 'r1', label: '服务端规则', content: '来自文件的内容', workspaces: ['*'] }] });

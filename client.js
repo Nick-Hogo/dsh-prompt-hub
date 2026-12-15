@@ -14,7 +14,7 @@
  * └─ hub/dist/         GitHub Pages 静态分发源与本地离线兜底源
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-prompt-hub',
+  id: '@nick-hugo/dsh-prompt-hub',
   factory(require) {
     const React = require('react');
     let createPortal = null;
