@@ -15,12 +15,12 @@ DeepSeek Harness 插件：按全局与工作区管理自定义系统提示词规
 ## 安装
 
 ```bash
-dsh plugin --profile <你的 profile> add @nick-hogo/dsh-prompt-hub
+dsh plugin --profile <你的 profile> add @guanhuhao/dsh-prompt-hub
 ```
 
 安装后重启 DSH，侧栏会出现「提示词工坊」。
 
-插件在 DSH 0.2.2-rc.1 上验证。仅发布后 24 小时内需要指定版本号（例如 `@nick-hogo/dsh-prompt-hub@1.3.0`），因为 pnpm 会跳过发布未满 24 小时的新版本。
+插件在 DSH 0.2.2-rc.1 上验证。仅发布后 24 小时内需要指定版本号（例如 `@guanhuhao/dsh-prompt-hub@1.3.0`），因为 pnpm 会跳过发布未满 24 小时的新版本。
 
 ## 使用
 

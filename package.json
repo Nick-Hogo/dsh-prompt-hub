@@ -1,5 +1,5 @@
 {
-  "name": "@nick-hogo/dsh-prompt-hub",
+  "name": "@guanhuhao/dsh-prompt-hub",
   "version": "1.3.0",
   "type": "module",
   "description": "DSH Prompt Hub: manage global and per-workspace system prompt rules with community Hub subscription, live preview, and hot reload.",
